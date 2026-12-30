@@ -65,28 +65,58 @@
     return valeur.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, max);
   }
 
+  const DUREE_VIE_VOEU_MS = 5 * 60 * 60 * 1000; // 5 heures
+
   /**
-   * Valide et nettoie un vœu temps réel (aucune persistance).
+   * Génère un identifiant unique via crypto.randomUUID() (repli sûr si indisponible).
    */
-  function preparerVoeu(auteurRaw, texteRaw, idOptionnel) {
-    const auteur = nettoyerTexte(auteurRaw, 28).replace(/\s+/g, " ");
-    const texte = nettoyerTexte(texteRaw, 140).replace(/\s+/g, " ");
-    if (!auteur || auteur.length < 2) {
+  function genererIdUnique() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    const octets = new Uint8Array(16);
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      crypto.getRandomValues(octets);
+    } else {
+      for (let i = 0; i < 16; i++) octets[i] = Math.floor(Math.random() * 256);
+    }
+    octets[6] = (octets[6] & 0x0f) | 0x40;
+    octets[8] = (octets[8] & 0x3f) | 0x80;
+    const hex = Array.from(octets, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+
+  /**
+   * Valide et prépare un vœu structuré avec ID unique et expiration à 5 heures.
+   */
+  function preparerVoeu(usernameRaw, messageRaw, options = {}) {
+    const username = nettoyerTexte(usernameRaw, 28).replace(/\s+/g, " ");
+    const message = nettoyerTexte(messageRaw, 140).replace(/\s+/g, " ");
+    if (!username || username.length < 2) {
       return { valide: false, erreur: "Veuillez saisir votre prénom ou nom (2 caractères min)." };
     }
-    if (!texte || texte.length < 2) {
+    if (!message || message.length < 2) {
       return { valide: false, erreur: "Veuillez écrire un petit message de vœux." };
     }
-    const id = typeof idOptionnel === "string" && /^[a-z0-9_-]{4,24}$/i.test(idOptionnel)
-      ? idOptionnel
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const maintenant = Date.now();
+    const createdAt = Number.isFinite(options.created_at) ? options.created_at : maintenant;
+    const expiresAt = Number.isFinite(options.expires_at) ? options.expires_at : createdAt + DUREE_VIE_VOEU_MS;
+    const id = typeof options.id === "string" && /^[a-z0-9_-]{8,64}$/i.test(options.id)
+      ? options.id
+      : genererIdUnique();
+    const replyTo = typeof options.reply_to === "string" && /^[a-z0-9_-]{8,64}$/i.test(options.reply_to)
+      ? options.reply_to
+      : null;
+
     return {
       valide: true,
       voeu: {
         id,
-        auteur,
-        texte,
-        ts: Date.now()
+        username,
+        message,
+        created_at: createdAt,
+        expires_at: expiresAt,
+        reply_to: replyTo
       }
     };
   }
@@ -382,7 +412,9 @@
     THEMES,
     THEMES_VALIDES,
     CONFIG_DEFAUT,
+    DUREE_VIE_VOEU_MS,
     nettoyerTexte,
+    genererIdUnique,
     preparerVoeu,
     nettoyerSalon,
     validerTheme,

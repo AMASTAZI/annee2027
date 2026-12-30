@@ -707,16 +707,26 @@
     }
   }
 
-  /* ============ 9b. LIVE DES VŒUX (TEMPS RÉEL, ÉPHÉMÈRE, SANS LOCALSTORAGE) ============ */
-  const MAX_VOEUX_MEMOIRE = 50;
+  /* ============ 9b. LIVE DES VŒUX (ID UNIQUE, RÉPONSES, LOCALSTORAGE 5H, SYNC LOCALE) ============ */
+  const PREFIXE_VOEU_LS = "live_voeu_msg_";
+  const CANAL_VOEUX_NOM = "live_voeux_2027";
+  const MAX_VOEUX_MEMOIRE = 80;
   const DELAI_ANTI_SPAM_MS = 4000;
-  const voeuxLive = [];
-  const idsVoeuxVus = new Set();
-  const signaturesRecentes = new Map();
+  const voeuxMap = new Map(); // id -> { id, username, message, created_at, expires_at, reply_to }
+  let replyToActifId = null;
   let dernierEnvoiVoeuMs = 0;
   let timerFeedbackVoeu = null;
   let timerCycleVoeux = null;
   let indexCycleVoeux = 0;
+  let canalVoeux = null;
+
+  try {
+    if (typeof BroadcastChannel === "function") {
+      canalVoeux = new BroadcastChannel(CANAL_VOEUX_NOM);
+    }
+  } catch {
+    canalVoeux = null;
+  }
 
   function afficherFeedbackVoeu(texte, estErreur = false) {
     const el = $("voeu-feedback");
@@ -736,80 +746,317 @@
     }
   }
 
-  function ajouterVoeuLive(voeuBrut) {
-    if (!voeuBrut || typeof voeuBrut !== "object") return false;
-    const res = C.preparerVoeu(voeuBrut.auteur, voeuBrut.texte, voeuBrut.id);
-    if (!res.valide) return false;
+  function normaliserVoeuEntrant(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const username = raw.username ?? raw.auteur;
+    const message = raw.message ?? raw.texte;
+    const createdAt = Number.isFinite(raw.created_at)
+      ? raw.created_at
+      : (Number.isFinite(raw.ts) ? raw.ts : Date.now());
+    const expiresAt = Number.isFinite(raw.expires_at)
+      ? raw.expires_at
+      : createdAt + C.DUREE_VIE_VOEU_MS;
 
-    const voeu = res.voeu;
+    const res = C.preparerVoeu(username, message, {
+      id: raw.id,
+      created_at: createdAt,
+      expires_at: expiresAt,
+      reply_to: raw.reply_to ?? null
+    });
+    if (!res.valide) return null;
+    if (res.voeu.expires_at <= Date.now()) return null;
+    return res.voeu;
+  }
+
+  function sauvegarderVoeuLocal(voeu) {
+    try {
+      localStorage.setItem(PREFIXE_VOEU_LS + voeu.id, JSON.stringify(voeu));
+    } catch {
+      // Quota atteint ou localStorage indisponible
+    }
+  }
+
+  function supprimerVoeuLocal(id) {
+    try {
+      localStorage.removeItem(PREFIXE_VOEU_LS + id);
+    } catch {
+      // Ignorer
+    }
+  }
+
+  function obtenirVoeuxTries() {
+    return Array.from(voeuxMap.values())
+      .sort((a, b) => a.created_at - b.created_at)
+      .slice(-MAX_VOEUX_MEMOIRE);
+  }
+
+  function nettoyerVoeuxExpires() {
     const maintenant = Date.now();
+    let modifie = false;
 
-    // Déduplication par identifiant
-    if (idsVoeuxVus.has(voeu.id)) return false;
-
-    // Déduplication anti-rebond (même auteur + même message en < 15 s)
-    const signature = `${voeu.auteur.toLowerCase()}::${voeu.texte.toLowerCase()}`;
-    for (const [sig, ts] of signaturesRecentes) {
-      if (maintenant - ts > 15000) signaturesRecentes.delete(sig);
-    }
-    if (signaturesRecentes.has(signature)) return false;
-
-    idsVoeuxVus.add(voeu.id);
-    if (idsVoeuxVus.size > 200) {
-      const premier = idsVoeuxVus.values().next().value;
-      idsVoeuxVus.delete(premier);
-    }
-    signaturesRecentes.set(signature, maintenant);
-
-    voeuxLive.push(voeu);
-    if (voeuxLive.length > MAX_VOEUX_MEMOIRE) voeuxLive.shift();
-
-    // Mise à jour DOM uniquement dans la fenêtre flottante (aucun reflow global)
-    const flux = $("live-flux");
-    if (flux) {
-      const vide = $("live-vide");
-      if (vide) vide.hidden = true;
-
-      const article = document.createElement("article");
-      article.className = "live-item";
-
-      const entete = document.createElement("div");
-      entete.className = "live-item-entete";
-      const nom = document.createElement("strong");
-      nom.className = "live-auteur";
-      nom.textContent = voeu.auteur;
-      const heure = document.createElement("span");
-      heure.className = "live-heure";
-      heure.textContent = formaterHeureVoeu(voeu.ts);
-      entete.append(nom, heure);
-
-      const message = document.createElement("p");
-      message.className = "live-texte";
-      message.textContent = voeu.texte;
-
-      article.append(entete, message);
-      flux.appendChild(article);
-
-      while (flux.querySelectorAll(".live-item").length > MAX_VOEUX_MEMOIRE) {
-        const ancien = flux.querySelector(".live-item");
-        if (ancien) ancien.remove();
+    // 1. Nettoyage en mémoire (ne supprime JAMAIS une réponse encore valide dont le parent a expiré)
+    for (const [id, voeu] of voeuxMap) {
+      if (!Number.isFinite(voeu.expires_at) || voeu.expires_at <= maintenant) {
+        voeuxMap.delete(id);
+        supprimerVoeuLocal(id);
+        modifie = true;
       }
+    }
+
+    // 2. Nettoyage direct dans localStorage
+    try {
+      const aSupprimer = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const cle = localStorage.key(i);
+        if (!cle || !cle.startsWith(PREFIXE_VOEU_LS)) continue;
+        try {
+          const parsed = JSON.parse(localStorage.getItem(cle) || "null");
+          if (!parsed || !Number.isFinite(parsed.expires_at) || parsed.expires_at <= maintenant) {
+            aSupprimer.push(cle);
+          }
+        } catch {
+          aSupprimer.push(cle);
+        }
+      }
+      for (const cle of aSupprimer) {
+        localStorage.removeItem(cle);
+        const id = cle.slice(PREFIXE_VOEU_LS.length);
+        if (voeuxMap.delete(id)) modifie = true;
+      }
+    } catch {
+      // localStorage indisponible
+    }
+
+    // Si le message en cours de réponse vient d'expirer, annule l'aperçu proprement
+    if (replyToActifId && !voeuxMap.has(replyToActifId)) {
+      annulerModeReponse();
+    }
+
+    if (modifie) {
+      rendreFluxVoeux(false);
+      if (document.body.classList.contains("celebration-active")) {
+        afficherVoeuxCelebration();
+      }
+    }
+  }
+
+  function chargerVoeuxDepuisLocalStorage() {
+    const maintenant = Date.now();
+    try {
+      const clesExpirees = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const cle = localStorage.key(i);
+        if (!cle || !cle.startsWith(PREFIXE_VOEU_LS)) continue;
+        try {
+          const brut = JSON.parse(localStorage.getItem(cle) || "null");
+          const voeu = normaliserVoeuEntrant(brut);
+          if (!voeu || voeu.expires_at <= maintenant) {
+            clesExpirees.push(cle);
+            continue;
+          }
+          voeuxMap.set(voeu.id, voeu);
+        } catch {
+          clesExpirees.push(cle);
+        }
+      }
+      for (const cle of clesExpirees) localStorage.removeItem(cle);
+    } catch {
+      // localStorage indisponible
+    }
+    rendreFluxVoeux(true);
+  }
+
+  function activerModeReponse(idParent) {
+    const parent = voeuxMap.get(idParent);
+    if (!parent || parent.expires_at <= Date.now()) {
+      afficherFeedbackVoeu("Ce message n'est plus disponible.", true);
+      return;
+    }
+    replyToActifId = parent.id;
+    const preview = $("voeu-reply-preview");
+    const auteurEl = $("voeu-reply-auteur");
+    const extraitEl = $("voeu-reply-extrait");
+    if (auteurEl) auteurEl.textContent = `Réponse à ${parent.username}`;
+    if (extraitEl) extraitEl.textContent = parent.message;
+    if (preview) preview.hidden = false;
+    $("voeu-texte")?.focus();
+  }
+
+  function annulerModeReponse() {
+    replyToActifId = null;
+    const preview = $("voeu-reply-preview");
+    if (preview) preview.hidden = true;
+  }
+
+  function creerElementCitation(replyToId) {
+    const parent = voeuxMap.get(replyToId);
+    const estValide = Boolean(parent && parent.expires_at > Date.now());
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = estValide ? "live-citation" : "live-citation est-indisponible";
+
+    if (!estValide) {
+      btn.disabled = true;
+      const txt = document.createElement("span");
+      txt.className = "live-citation-texte";
+      txt.textContent = "Message original indisponible";
+      btn.appendChild(txt);
+      return btn;
+    }
+
+    const auteur = document.createElement("span");
+    auteur.className = "live-citation-auteur";
+    auteur.textContent = parent.username;
+    const texte = document.createElement("span");
+    texte.className = "live-citation-texte";
+    texte.textContent = parent.message;
+    btn.append(auteur, texte);
+
+    btn.addEventListener("click", () => {
+      const flux = $("live-flux");
+      const cible = flux?.querySelector(`[data-voeu-id="${CSS.escape(parent.id)}"]`);
+      if (!cible) return;
+      cible.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      cible.classList.remove("est-cible");
+      void cible.offsetWidth;
+      cible.classList.add("est-cible");
+      setTimeout(() => cible.classList.remove("est-cible"), 1600);
+    });
+    return btn;
+  }
+
+  function creerElementVoeu(voeu) {
+    const article = document.createElement("article");
+    article.className = "live-item";
+    article.dataset.voeuId = voeu.id;
+
+    // Si c'est une réponse, retrouver dynamiquement le message parent par son ID
+    if (voeu.reply_to) {
+      article.appendChild(creerElementCitation(voeu.reply_to));
+    }
+
+    const entete = document.createElement("div");
+    entete.className = "live-item-entete";
+    const nom = document.createElement("strong");
+    nom.className = "live-auteur";
+    nom.textContent = voeu.username;
+
+    const meta = document.createElement("div");
+    meta.className = "live-item-meta";
+    const heure = document.createElement("span");
+    heure.className = "live-heure";
+    heure.textContent = formaterHeureVoeu(voeu.created_at);
+
+    const btnReply = document.createElement("button");
+    btnReply.type = "button";
+    btnReply.className = "live-btn-reply";
+    btnReply.setAttribute("aria-label", `Répondre à ${voeu.username}`);
+    btnReply.title = "Répondre";
+    btnReply.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>';
+    btnReply.addEventListener("click", () => activerModeReponse(voeu.id));
+
+    meta.append(heure, btnReply);
+    entete.append(nom, meta);
+
+    const message = document.createElement("p");
+    message.className = "live-texte";
+    message.textContent = voeu.message;
+
+    article.append(entete, message);
+    return article;
+  }
+
+  function rendreFluxVoeux(scrollerEnBas = true) {
+    const flux = $("live-flux");
+    if (!flux) return;
+    const liste = obtenirVoeuxTries();
+    const etaitEnBas = flux.scrollHeight - flux.scrollTop - flux.clientHeight < 48;
+
+    flux.textContent = "";
+    if (!liste.length) {
+      const vide = document.createElement("p");
+      vide.id = "live-vide";
+      vide.className = "live-vide";
+      vide.textContent = "Aucun vœu pour l'instant. Écrivez le premier message pour 2027 ✨";
+      flux.appendChild(vide);
+      return;
+    }
+
+    for (const voeu of liste) {
+      flux.appendChild(creerElementVoeu(voeu));
+    }
+
+    if (scrollerEnBas || etaitEnBas) {
       flux.scrollTop = flux.scrollHeight;
     }
+  }
 
-    // Rafraîchit immédiatement la vitrine de célébration si active
+  function ajouterVoeuLive(voeuBrut, options = {}) {
+    const { persister = true, diffuserLocal = false } = options;
+    const voeu = normaliserVoeuEntrant(voeuBrut);
+    if (!voeu) return false;
+
+    // Déduplication STRICTEMENT par ID unique (jamais par contenu texte)
+    if (voeuxMap.has(voeu.id)) return false;
+
+    voeuxMap.set(voeu.id, voeu);
+    if (persister) sauvegarderVoeuLocal(voeu);
+    if (diffuserLocal && canalVoeux) {
+      try {
+        canalVoeux.postMessage({ type: "nouveau_voeu", voeu });
+      } catch {
+        // Ignorer
+      }
+    }
+
+    rendreFluxVoeux(true);
     if (document.body.classList.contains("celebration-active")) {
       afficherVoeuxCelebration();
     }
     return true;
   }
 
+  // Synchronisation entre onglets via BroadcastChannel
+  if (canalVoeux) {
+    canalVoeux.addEventListener("message", (event) => {
+      const data = event.data;
+      if (data && data.type === "nouveau_voeu" && data.voeu) {
+        ajouterVoeuLive(data.voeu, { persister: false, diffuserLocal: false });
+      } else if (data && data.type === "nettoyer") {
+        nettoyerVoeuxExpires();
+      }
+    });
+  }
+
+  // Synchronisation entre onglets via l'événement storage
+  addEventListener("storage", (event) => {
+    if (!event.key || !event.key.startsWith(PREFIXE_VOEU_LS)) return;
+    const id = event.key.slice(PREFIXE_VOEU_LS.length);
+    if (event.newValue === null) {
+      if (voeuxMap.delete(id)) {
+        if (replyToActifId === id) annulerModeReponse();
+        rendreFluxVoeux(false);
+        if (document.body.classList.contains("celebration-active")) {
+          afficherVoeuxCelebration();
+        }
+      }
+      return;
+    }
+    try {
+      const voeu = JSON.parse(event.newValue);
+      ajouterVoeuLive(voeu, { persister: false, diffuserLocal: false });
+    } catch {
+      // Ignorer
+    }
+  });
+
   function afficherVoeuxCelebration() {
     const zone = $("voeux-celebration");
     if (!zone) return;
     zone.textContent = "";
+    const liste = obtenirVoeuxTries();
 
-    if (!voeuxLive.length) {
+    if (!liste.length) {
       const p = document.createElement("p");
       p.className = "voeux-cel-vide";
       p.textContent = "Envoyez vos vœux en direct dans la fenêtre LIVE DES VŒUX pour les afficher ici !";
@@ -817,15 +1064,15 @@
       return;
     }
 
-    const parLot = Math.min(3, voeuxLive.length);
+    const parLot = Math.min(3, liste.length);
     for (let i = 0; i < parLot; i++) {
-      const voeu = voeuxLive[(indexCycleVoeux + i) % voeuxLive.length];
+      const voeu = liste[(indexCycleVoeux + i) % liste.length];
       const carte = document.createElement("article");
       carte.className = "carte-voeu-cel";
       const auteur = document.createElement("strong");
-      auteur.textContent = voeu.auteur;
+      auteur.textContent = voeu.username;
       const texte = document.createElement("p");
-      texte.textContent = voeu.texte;
+      texte.textContent = voeu.message;
       carte.append(auteur, texte);
       zone.appendChild(carte);
     }
@@ -835,8 +1082,9 @@
     afficherVoeuxCelebration();
     clearInterval(timerCycleVoeux);
     timerCycleVoeux = setInterval(() => {
-      if (voeuxLive.length > 3) {
-        indexCycleVoeux = (indexCycleVoeux + 1) % voeuxLive.length;
+      const total = voeuxMap.size;
+      if (total > 3) {
+        indexCycleVoeux = (indexCycleVoeux + 1) % total;
         afficherVoeuxCelebration();
       }
     }, 4500);
@@ -847,6 +1095,8 @@
     timerCycleVoeux = null;
     indexCycleVoeux = 0;
   }
+
+  $("btn-annuler-reply")?.addEventListener("click", annulerModeReponse);
 
   const btnToggleLive = $("btn-toggle-live");
   if (btnToggleLive) {
@@ -868,23 +1118,41 @@
         afficherFeedbackVoeu(`Patientez ${restant} s avant un autre vœu.`, true);
         return;
       }
-      const res = C.preparerVoeu($("voeu-auteur").value, $("voeu-texte").value);
+
+      // Vérifier que le message parent existe encore avant d'attacher reply_to
+      let replyToValide = null;
+      if (replyToActifId) {
+        const parent = voeuxMap.get(replyToActifId);
+        if (parent && parent.expires_at > maintenant) {
+          replyToValide = parent.id;
+        } else {
+          annulerModeReponse();
+          afficherFeedbackVoeu("Message original expiré — réponse annulée.", true);
+          return;
+        }
+      }
+
+      const res = C.preparerVoeu($("voeu-auteur").value, $("voeu-texte").value, {
+        reply_to: replyToValide
+      });
       if (!res.valide) {
         afficherFeedbackVoeu(res.erreur, true);
         return;
       }
+
       const voeu = res.voeu;
-      const ajoute = ajouterVoeuLive(voeu);
-      if (!ajoute) {
-        afficherFeedbackVoeu("Ce vœu vient déjà d'être envoyé.", true);
-        return;
-      }
+      ajouterVoeuLive(voeu, { persister: true, diffuserLocal: true });
       dernierEnvoiVoeuMs = maintenant;
       publier(`voeu:${JSON.stringify(voeu)}`);
       $("voeu-texte").value = "";
-      afficherFeedbackVoeu("Vœu diffusé en direct ! ✨", false);
+      annulerModeReponse();
+      afficherFeedbackVoeu(replyToValide ? "Réponse publiée en direct ! ✨" : "Vœu diffusé en direct ! ✨", false);
     });
   }
+
+  // Chargement initial + nettoyage périodique des messages/réponses expirés (toutes les 60 s)
+  chargerVoeuxDepuisLocalStorage();
+  setInterval(nettoyerVoeuxExpires, 60000);
 
   /* ============ 10. PRÉSENCE & ANNONCES TEMPS RÉEL (MQTT 3.1.1) ============ */
   const monId = Math.random().toString(36).slice(2, 10);

@@ -133,6 +133,13 @@ Ne rate pas ce moment magique. Rendez-vous à minuit ! ❤️">
       </div>
 
       <form id="form-voeu" class="live-form" autocomplete="off">
+        <div id="voeu-reply-preview" class="live-reply-preview" hidden>
+          <div class="live-reply-info">
+            <strong id="voeu-reply-auteur" class="live-reply-auteur"></strong>
+            <span id="voeu-reply-extrait" class="live-reply-extrait"></span>
+          </div>
+          <button id="btn-annuler-reply" type="button" class="live-reply-cancel" aria-label="Annuler la réponse" title="Annuler la réponse">×</button>
+        </div>
         <input id="voeu-auteur" type="text" maxlength="28" placeholder="Votre prénom ou nom" aria-label="Votre prénom ou nom" required>
         <div class="live-ligne-envoi">
           <input id="voeu-texte" type="text" maxlength="140" placeholder="Votre vœu pour 2027…" aria-label="Votre message de vœux" required>
