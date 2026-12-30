@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tests unitaires — Compte à rebours festif 2027</title>
+  <style>
+    :root { --fond: #0d0b08; --surface: #1b160e; --texte: #fff8e7; --discret: #cbb682; --ok: #34d399; --ko: #ef4444; --trait: #4a3a18; }
+    body { margin: 0; padding: 2rem; font-family: "Segoe UI", Arial, sans-serif; background: var(--fond); color: var(--texte); }
+    h1 { font-size: 1.5rem; margin: 0 0 .5rem; }
+    #resume { margin-bottom: 1.5rem; padding: .75rem 1rem; border-radius: .5rem; background: var(--surface); border: 1px solid var(--trait); font-weight: 600; }
+    #resume.ok { border-color: var(--ok); color: var(--ok); }
+    #resume.ko { border-color: var(--ko); color: var(--ko); }
+    ul { list-style: none; padding: 0; display: grid; gap: .45rem; }
+    li { padding: .6rem .9rem; border-radius: .4rem; background: var(--surface); border-left: 4px solid var(--ok); font-size: .95rem; }
+    li.fail { border-left-color: var(--ko); }
+    .detail { display: block; margin-top: .25rem; color: var(--discret); font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <h1>Tests unitaires — <code>core.js</code></h1>
+  <div id="resume">Exécution des tests…</div>
+  <ul id="resultats"></ul>
+
+  <script src="core.js"></script>
+  <script>
+    (function () {
+      const C = window.CoreCAR;
+      const ul = document.getElementById("resultats");
+      let ok = 0;
+      let ko = 0;
+
+      function assertEq(actual, expected, msg) {
+        const a = JSON.stringify(actual);
+        const e = JSON.stringify(expected);
+        if (a !== e) throw new Error(`${msg} (reçu: ${a}, attendu: ${e})`);
+      }
+
+      function assert(cond, msg) {
+        if (!cond) throw new Error(msg);
+      }
+
+      function test(nom, fn) {
+        const li = document.createElement("li");
+        try {
+          fn();
+          ok++;
+          li.textContent = `PASS — ${nom}`;
+        } catch (err) {
+          ko++;
+          li.className = "fail";
+          li.textContent = `FAIL — ${nom}`;
+          const d = document.createElement("span");
+          d.className = "detail";
+          d.textContent = err.message;
+          li.appendChild(d);
+        }
+        ul.appendChild(li);
+      }
+
+      // 1. Nouvelle année 2027 & 7 thèmes festifs
+      test("CONFIG_DEFAUT — titre, message et date 2027", () => {
+        assertEq(C.CONFIG_DEFAUT.titre, "2027 arrive dans…", "titre défaut");
+        assertEq(C.CONFIG_DEFAUT.messageFin, "BONNE ANNÉE 2027 !", "message minuit");
+        assertEq(C.CONFIG_DEFAUT.neige, true, "neige active par défaut");
+        assertEq(C.CONFIG_DEFAUT.theme, "gold-celebration", "thème par défaut");
+      });
+
+      test("THEMES — contient les 7 thèmes demandés avec palettes", () => {
+        const attendus = [
+          "gold-celebration",
+          "royal-blue",
+          "christmas-red",
+          "emerald-green",
+          "purple-night",
+          "rose-gold",
+          "midnight-dark"
+        ];
+        assertEq(C.THEMES_VALIDES, attendus, "liste des 7 thèmes");
+        for (const id of attendus) {
+          assert(C.THEMES[id].apercu.length >= 3, `aperçu ${id}`);
+          assert(C.THEMES[id].feux.length >= 4, `palette feux ${id}`);
+        }
+      });
+
+      // 2. Décomposition et pluriels français
+      test("decomposerDuree — singulier (1j 1h 1m 1s)", () => {
+        const r = C.decomposerDuree(86400 + 3600 + 60 + 1);
+        assertEq(r.libelles, { jours: "jour", heures: "heure", minutes: "minute", secondes: "seconde" }, "libellés");
+      });
+
+      test("decomposerDuree — pluriel et borne négative", () => {
+        const r = C.decomposerDuree(2 * 86400 + 5 * 3600 + 12 * 60 + 42);
+        assertEq(r.libelles, { jours: "jours", heures: "heures", minutes: "minutes", secondes: "secondes" }, "pluriels");
+        assertEq(C.decomposerDuree(-120).total, 0, "négatif ramené à 0");
+      });
+
+      // 3. Phases d'urgence
+      test("determinerPhase — normal / warning / critical / done", () => {
+        assertEq(C.determinerPhase(61), "normal", "61s");
+        assertEq(C.determinerPhase(60), "warning", "60s");
+        assertEq(C.determinerPhase(10), "critical", "10s");
+        assertEq(C.determinerPhase(0), "done", "0s");
+      });
+
+      // 4. Configuration URL (thème, neige, sécurité)
+      test("lireConfigUrl & construireQueryUrl — aller-retour complet", () => {
+        const cfg = {
+          titre: "2027 arrive dans…",
+          dateCible: "2027-01-01T00:00:00.000Z",
+          messageFin: "BONNE ANNÉE 2027 !",
+          salon: "events/ny2027",
+          theme: "rose-gold",
+          son: true,
+          ecoule: false,
+          neige: false
+        };
+        const lue = C.lireConfigUrl("?" + C.construireQueryUrl(cfg));
+        assertEq(lue.theme, "rose-gold", "theme");
+        assertEq(lue.son, true, "son");
+        assertEq(lue.neige, false, "neige");
+      });
+
+      test("lireConfigUrl — rejette thème inconnu, date invalide et salon dangereux", () => {
+        const lue = C.lireConfigUrl("?cible=invalide&theme=hack&salon=../../etc/passwd$!");
+        assertEq(lue.dateCible, C.CONFIG_DEFAUT.dateCible, "date fallback");
+        assertEq(lue.theme, C.CONFIG_DEFAUT.theme, "theme fallback");
+        assert(!lue.salon.includes("$") && !lue.salon.includes(".."), "salon nettoyé");
+      });
+
+      // 5. Parseur langage naturel (FR)
+      test("parserTexteRapide — relatif, demain, date FR et année", () => {
+        const t0 = Date.UTC(2026, 11, 30, 10, 0, 0);
+        const r1 = C.parserTexteRapide("Dans 15 min Pause café", t0);
+        assertEq(r1.titre, "Pause café", "titre relatif");
+        assertEq(new Date(r1.dateCible).getTime(), t0 + 15 * 60000, "+15 min");
+
+        const r2 = C.parserTexteRapide("25/12/2027 20:00 Noël");
+        assertEq(new Date(r2.dateCible).getMonth(), 11, "mois décembre");
+
+        const r3 = C.parserTexteRapide("Réveillon 2028");
+        assertEq(r3.messageFin, "BONNE ANNÉE 2028 !", "message année");
+      });
+
+      // 6. Export calendrier .ics
+      test("genererIcs — RFC 5545 et échappement", () => {
+        const ics = C.genererIcs({
+          titre: "Réveillon, 2027; Live",
+          dateCible: "2027-01-01T00:00:00Z",
+          messageFin: "BONNE ANNÉE 2027 !",
+          salon: "events/test"
+        }, Date.UTC(2026, 11, 30, 0, 0, 0));
+        assert(ics.includes("SUMMARY:Réveillon\\, 2027\\; Live"), "échappement summary");
+        assert(ics.includes("DTSTART:20270101T000000Z"), "dtstart UTC");
+      });
+
+      // 7. MQTT 3.1.1 (encodage/décodage + LWT + troncature)
+      test("MQTT — varint, CONNECT LWT et PUBLISH tronqué", () => {
+        for (const val of [0, 127, 128, 321, 16384]) {
+          const dec = C.decoderLongueurMqtt([0x30, ...C.coderLongueurMqtt(val)], 1);
+          assertEq(dec.longueur, val, `varint ${val}`);
+        }
+        const pkt = C.construireConnectMqtt("car-abc", "salon/test", "fin:abc", 60);
+        assertEq(pkt[0], 0x10, "CONNECT");
+        assert(new TextDecoder().decode(pkt).includes("fin:abc"), "LWT");
+        assertEq(C.decoderPublishMqtt([0x00, 0x10, 0x41]), null, "paquet tronqué rejeté");
+      });
+
+      const resume = document.getElementById("resume");
+      resume.textContent = `${ok} réussi(s), ${ko} échoué(s) sur ${ok + ko} tests.`;
+      resume.className = ko === 0 ? "ok" : "ko";
+    })();
+  </script>
+</body>
+</html>

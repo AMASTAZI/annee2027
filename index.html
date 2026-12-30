@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="gold-celebration" data-phase="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d0b08">
+  <meta name="description" content="Compte à rebours festif synchronisé multi-appareils pour le passage à la Nouvelle année 2027.">
+  <meta property="og:title" content="2027 arrive dans… — Compte à rebours connecté">
+  <meta property="og:description" content="Célébrez le passage à 2027 ensemble, à la seconde près, avec feux d'artifice, neige et guirlandes.">
+  <title>2027 arrive dans…</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230d0b08'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%23f5c542' stroke-width='4'/%3E%3Cpath d='M32 18v14l9 7' fill='none' stroke='%23ffe699' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&family=Cinzel:wght@700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Neige discrète en arrière-plan -->
+  <canvas id="neige" aria-hidden="true"></canvas>
+
+  <!-- Feux d'artifice & confettis au passage à minuit -->
+  <canvas id="celebration" aria-hidden="true"></canvas>
+
+  <!-- Guirlande lumineuse décorative courbée en haut de l'écran -->
+  <div id="guirlande" class="guirlande" aria-hidden="true"></div>
+
+  <!-- Annonce en direct reçue dans le salon MQTT -->
+  <div id="bandeau-annonce" class="bandeau-annonce" role="status" aria-live="polite" hidden>
+    <span id="bandeau-texte"></span>
+    <button id="bandeau-fermer" type="button" aria-label="Fermer l'annonce">×</button>
+  </div>
+
+  <header>
+    <h1 id="titre">2027 arrive dans…</h1>
+    <p id="date-cible" class="date-cible" hidden></p>
+    <p id="sous-statut" class="sous-statut" hidden></p>
+  </header>
+
+  <main>
+    <div id="compteur" role="timer" aria-live="off" aria-atomic="true">
+      <div class="unite"><span class="nombre" id="jours">00</span><span class="nom" id="nom-jours">jours</span></div>
+      <div class="unite"><span class="nombre" id="heures">00</span><span class="nom" id="nom-heures">heures</span></div>
+      <div class="unite"><span class="nombre" id="minutes">00</span><span class="nom" id="nom-minutes">minutes</span></div>
+      <div class="unite"><span class="nombre" id="secondes">00</span><span class="nom" id="nom-secondes">secondes</span></div>
+    </div>
+    <div id="ligne" aria-hidden="true"><div id="progression"></div></div>
+
+    <div id="fin-zone" class="fin-zone" hidden>
+      <div class="halo-lumineux" aria-hidden="true"></div>
+      <p id="fin" role="status" aria-live="polite"></p>
+      <button id="btn-relancer-feux" type="button" class="btn-icone btn-feux">Relancer les feux d'artifice</button>
+    </div>
+  </main>
+
+  <footer>
+    <div class="statut-presence">
+      <span id="point-statut" class="point-statut" data-etat="connexion" aria-hidden="true"></span>
+      <p>
+        <strong id="appareils">–</strong>
+        <span id="appareils-texte">connexion en cours</span>
+        <span id="pic-presence" class="pic-presence" hidden></span>
+        <span id="badge-sync" class="badge-sync" title="Décalage d'horloge réseau compensé" hidden></span>
+      </p>
+    </div>
+
+    <div class="actions">
+      <button id="btn-neige" type="button" class="btn-icone" aria-pressed="true" title="Activer ou désactiver la neige">Neige : on</button>
+      <button id="btn-themes" type="button" class="btn-icone" title="Choisir et prévisualiser un thème (T)">Thèmes</button>
+      <button id="btn-son" type="button" class="btn-icone" aria-pressed="false" title="Activer ou couper le son (M)">Son : off</button>
+      <button id="btn-reglages" type="button" class="btn-icone" title="Réglages et partage (R)">Réglages</button>
+      <button id="plein-ecran" type="button" title="Basculer en plein écran (F)">Plein écran</button>
+    </div>
+  </footer>
+
+  <!-- Panneau de configuration, thèmes, partage et pilotage (native <dialog>) -->
+  <dialog id="dialogue-reglages" aria-labelledby="titre-reglages">
+    <div class="dialogue-entete">
+      <h2 id="titre-reglages">Réglages &amp; thèmes</h2>
+      <button id="btn-fermer-dialogue" type="button" class="btn-icone" aria-label="Fermer">✕</button>
+    </div>
+
+    <section class="section-dialogue section-themes" aria-label="Thèmes visuels">
+      <div class="entete-section">
+        <h3>Thèmes de couleurs</h3>
+        <span class="aide-discret">Survolez ou cliquez pour prévisualiser</span>
+      </div>
+      <div id="galerie-themes" class="galerie-themes" role="radiogroup" aria-label="Choisir un thème"></div>
+    </section>
+
+    <form id="form-rapide" class="bloc-rapide" autocomplete="off">
+      <label for="champ-rapide">Création rapide (langage naturel)</label>
+      <div class="ligne-champ">
+        <input id="champ-rapide" type="text" placeholder="Ex : Dans 15 min Pause café, Demain 14h30 Démo…" maxlength="160">
+        <button type="submit">Appliquer</button>
+      </div>
+      <p id="aide-rapide" class="aide-discret" aria-live="polite">Formats reconnus : « Dans 2h … », « Demain 18h30 … », « 25/12/2026 20:00 … », « Titre 2028 ».</p>
+    </form>
+
+    <form id="form-reglages" class="grille-form" method="dialog">
+      <div class="champ">
+        <label for="champ-titre">Titre de l'événement</label>
+        <input id="champ-titre" type="text" maxlength="100" required>
+      </div>
+
+      <div class="champ">
+        <label for="champ-date">Date et heure cible</label>
+        <input id="champ-date" type="datetime-local" required>
+      </div>
+
+      <div class="champ">
+        <label for="champ-fin">Message affiché à minuit</label>
+        <input id="champ-fin" type="text" maxlength="120">
+      </div>
+
+      <div class="champ">
+        <label for="champ-salon">Salon partagé (ID)</label>
+        <input id="champ-salon" type="text" maxlength="80" pattern="[a-zA-Z0-9/_-]{3,80}" required>
+      </div>
+
+      <div class="options-coche">
+        <label><input id="champ-neige" type="checkbox"> Effet de neige en arrière-plan</label>
+        <label><input id="champ-son" type="checkbox"> Alertes sonores (3-2-1 et carillon à minuit)</label>
+        <label><input id="champ-ecoule" type="checkbox"> Compter le temps écoulé après zéro</label>
+      </div>
+
+      <div class="ligne-actions-form">
+        <button type="submit" class="btn-primaire">Enregistrer et appliquer</button>
+        <button id="btn-sauvegarder-preset" type="button">Sauvegarder en favori</button>
+      </div>
+    </form>
+
+    <section class="section-dialogue" aria-label="Partage et export">
+      <h3>Partager &amp; exporter</h3>
+      <div class="ligne-actions-form">
+        <button id="btn-copier-lien" type="button">Copier le lien partageable</button>
+        <button id="btn-export-ics" type="button">Ajouter au calendrier (.ics)</button>
+      </div>
+    </section>
+
+    <section class="section-dialogue" aria-label="Annonce en direct">
+      <h3>Annonce aux écrans connectés</h3>
+      <div class="ligne-champ">
+        <input id="champ-annonce" type="text" placeholder="Ex : Début dans 2 minutes…" maxlength="120">
+        <button id="btn-envoyer-annonce" type="button">Diffuser</button>
+      </div>
+    </section>
+
+    <section class="section-dialogue" aria-label="Événements enregistrés">
+      <h3>Favoris enregistrés</h3>
+      <ul id="liste-favoris" class="liste-favoris"></ul>
+    </section>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="core.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
