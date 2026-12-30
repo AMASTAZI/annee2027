@@ -222,6 +222,42 @@ body {
 }
 @keyframes entree-bandeau { from { opacity: 0; transform: translate(-50%, -12px); } }
 
+/* ============ BOUTON DE PARTAGE « INVITER MES PROCHES » ============ */
+.btn-inviter {
+  position: fixed;
+  top: clamp(56px, 8vmin, 84px);
+  left: clamp(12px, 2.5vmin, 28px);
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: .48rem;
+  padding: .42rem .95rem;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(245, 197, 66, 0.22), rgba(10, 10, 14, 0.44));
+  border: 1px solid var(--accent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--texte);
+  font-size: clamp(.82rem, 1.75vmin, 1rem);
+  font-weight: 600;
+  letter-spacing: .01em;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .32), 0 0 14px var(--lueur);
+  transition: transform .18s ease, box-shadow .22s ease, background-color .22s ease;
+  cursor: pointer;
+}
+.btn-inviter svg {
+  color: var(--accent-fort);
+  flex-shrink: 0;
+}
+.btn-inviter:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .4), 0 0 22px var(--lueur);
+  border-color: var(--accent-fort);
+}
+.btn-inviter:active {
+  transform: scale(.97);
+}
+
 /* ============ COMPTEUR DISCRET (ICÔNE ŒIL) ============ */
 .compteur-oeil {
   position: fixed;
@@ -942,6 +978,15 @@ dialog select:focus-visible { outline: 2px solid var(--accent); outline-offset: 
   .voeux-celebration {
     max-height: 30vh;
   }
+  .btn-inviter {
+    padding: .36rem .74rem;
+    font-size: .8rem;
+    gap: .36rem;
+  }
+  .compteur-oeil {
+    padding: .34rem .66rem;
+    font-size: .82rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -957,5 +1002,5 @@ dialog select:focus-visible { outline: 2px solid var(--accent); outline-offset: 
   [data-phase="critical"] .nombre {
     animation: none;
   }
-  #progression, body, .nombre, .live-voeux { transition: none; }
+  #progression, body, .nombre, .live-voeux, .btn-inviter { transition: none; }
 }

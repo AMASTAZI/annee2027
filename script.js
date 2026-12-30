@@ -1293,6 +1293,80 @@
     afficherToast("Annonce diffusée au salon");
   });
 
+  /* ============ 12b. PARTAGE DU LIVE « INVITER MES PROCHES » ============ */
+  function obtenirUrlPubliquePartage() {
+    if (location.protocol.startsWith("http")) {
+      return location.href.split("#")[0];
+    }
+    const canonical = document.querySelector('link[rel="canonical"]')?.href;
+    if (canonical) return canonical;
+    return location.href.split("#")[0];
+  }
+
+  function copierTexteFallback(texte) {
+    try {
+      const champ = document.createElement("textarea");
+      champ.value = texte;
+      champ.setAttribute("readonly", "");
+      champ.style.position = "fixed";
+      champ.style.opacity = "0";
+      champ.style.pointerEvents = "none";
+      document.body.appendChild(champ);
+      champ.select();
+      const ok = document.execCommand("copy");
+      champ.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function partagerLive() {
+    const url = obtenirUrlPubliquePartage();
+    const message = [
+      "🎉 Et si nous célébrions l'arrivée de 2027 tous ensemble ?",
+      "",
+      "⏳ Le compte à rebours est lancé ! Rejoins-nous en direct pour compter les dernières secondes de 2026.",
+      "",
+      "🎆 Ensemble, vibrons, partageons nos vœux et crions tous à minuit : BONNE ANNÉE 2027 !!!",
+      "",
+      "❤️ Ne reste pas spectateur, fais partie de la fête !",
+      "",
+      `👉 Rejoins le LIVE ici : ${url}`
+    ].join("\n");
+
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: "Bonne Année 2027 – Comptons ensemble !",
+          text: message,
+          url
+        });
+        afficherToast("Merci d'avoir invité vos proches ! 🎉");
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        // Repli automatique vers la copie si le partage natif échoue
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(message);
+      afficherToast("Message et lien copiés ! Prêt à partager ✨");
+    } catch {
+      if (copierTexteFallback(message)) {
+        afficherToast("Message et lien copiés ! Prêt à partager ✨");
+      } else {
+        afficherToast("Copie impossible — copiez le lien dans la barre d'adresse.");
+      }
+    }
+  }
+
+  const btnInviter = $("btn-inviter");
+  if (btnInviter) {
+    btnInviter.addEventListener("click", partagerLive);
+  }
+
   /* ============ 13. RACCOURCIS CLAVIER ============ */
   addEventListener("keydown", (e) => {
     if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
