@@ -71,7 +71,17 @@ Ne rate pas ce moment magique. Rendez-vous à minuit ! ❤️">
     <button id="bandeau-fermer" type="button" aria-label="Fermer l'annonce">×</button>
   </div>
 
+  <!-- Compteur discret des participants connectés (icône œil + nombre) -->
+  <div id="compteur-oeil" class="compteur-oeil" title="Participants actuellement connectés" aria-label="Participants connectés" aria-live="polite">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+      <circle cx="12" cy="12" r="3"/>
+    </svg>
+    <strong id="nb-oeil">–</strong>
+  </div>
+
   <header>
+    <p id="sur-titre" class="sur-titre">NOUVELLE ANNÉE 2027</p>
     <h1 id="titre">2027 arrive dans…</h1>
     <p id="date-cible" class="date-cible" hidden></p>
     <p id="sous-statut" class="sous-statut" hidden></p>
@@ -87,11 +97,39 @@ Ne rate pas ce moment magique. Rendez-vous à minuit ! ❤️">
     <div id="ligne" aria-hidden="true"><div id="progression"></div></div>
 
     <div id="fin-zone" class="fin-zone" hidden>
+      <div class="rayons-celebration" aria-hidden="true"></div>
       <div class="halo-lumineux" aria-hidden="true"></div>
       <p id="fin" role="status" aria-live="polite"></p>
+      <div id="voeux-celebration" class="voeux-celebration" aria-live="polite"></div>
       <button id="btn-relancer-feux" type="button" class="btn-icone btn-feux">Relancer les feux d'artifice</button>
     </div>
   </main>
+
+  <!-- Petite interface flottante, transparente et fixe : LIVE DES VŒUX -->
+  <aside id="live-voeux" class="live-voeux" aria-label="Live des vœux en temps réel">
+    <div class="live-entete">
+      <div class="live-titre-bloc">
+        <span class="live-badge"><span class="live-point" aria-hidden="true"></span>LIVE</span>
+        <h2>LIVE DES VŒUX</h2>
+      </div>
+      <button id="btn-toggle-live" type="button" class="live-toggle" aria-expanded="true" aria-controls="live-corps" title="Réduire ou afficher le live des vœux">–</button>
+    </div>
+
+    <div id="live-corps" class="live-corps">
+      <div id="live-flux" class="live-flux" role="log" aria-live="polite" aria-relevant="additions">
+        <p id="live-vide" class="live-vide">Aucun vœu pour l'instant. Écrivez le premier message pour 2027 ✨</p>
+      </div>
+
+      <form id="form-voeu" class="live-form" autocomplete="off">
+        <input id="voeu-auteur" type="text" maxlength="28" placeholder="Votre prénom ou nom" aria-label="Votre prénom ou nom" required>
+        <div class="live-ligne-envoi">
+          <input id="voeu-texte" type="text" maxlength="140" placeholder="Votre vœu pour 2027…" aria-label="Votre message de vœux" required>
+          <button id="btn-envoyer-voeu" type="submit" aria-label="Envoyer le vœu" title="Envoyer">➤</button>
+        </div>
+        <p id="voeu-feedback" class="live-feedback" role="status" aria-live="polite" hidden></p>
+      </form>
+    </div>
+  </aside>
 
   <footer>
     <div class="statut-presence">

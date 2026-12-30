@@ -611,8 +611,11 @@
     finalDeclenche = false;
     dernierReste = null;
     arreterCelebration();
+    arreterCycleVoeuxCelebration();
 
     const estNouvelAn2027 = CONFIG.titre === C.CONFIG_DEFAUT.titre;
+    const surTitre = $("sur-titre");
+    if (surTitre) surTitre.hidden = !estNouvelAn2027;
     $("titre").textContent = CONFIG.titre;
     $("titre").hidden = false;
 
@@ -630,6 +633,7 @@
     $("compteur").hidden = false;
     $("ligne").hidden = false;
     $("fin-zone").hidden = true;
+    document.body.classList.remove("celebration-active");
     document.title = `${CONFIG.titre} — Compte à rebours`;
     appliquerThemeDom(CONFIG.theme);
     majBoutonSon();
@@ -675,6 +679,7 @@
     if (CONFIG.ecoule) {
       const ecoule = Math.floor(Math.abs(diffMs) / 1000);
       const d = C.decomposerDuree(ecoule);
+      document.body.classList.remove("celebration-active");
       $("compteur").hidden = false;
       $("ligne").hidden = false;
       $("fin-zone").hidden = true;
@@ -686,6 +691,9 @@
       afficherUnite("secondes", "nom-secondes", d.secondes, d.libelles.secondes);
       $("progression").style.transform = `scaleX(${(ecoule % 60) / 60})`;
     } else {
+      document.body.classList.add("celebration-active");
+      const surTitre = $("sur-titre");
+      if (surTitre) surTitre.hidden = true;
       $("compteur").hidden = true;
       $("ligne").hidden = true;
       $("date-cible").hidden = true;
@@ -693,9 +701,189 @@
       $("sous-statut").hidden = true;
       $("fin").textContent = CONFIG.messageFin || "BONNE ANNÉE 2027 !";
       $("fin-zone").hidden = false;
+      demarrerCycleVoeuxCelebration();
       document.title = CONFIG.messageFin || "BONNE ANNÉE 2027 !";
       clearInterval(minuterie);
     }
+  }
+
+  /* ============ 9b. LIVE DES VŒUX (TEMPS RÉEL, ÉPHÉMÈRE, SANS LOCALSTORAGE) ============ */
+  const MAX_VOEUX_MEMOIRE = 50;
+  const DELAI_ANTI_SPAM_MS = 4000;
+  const voeuxLive = [];
+  const idsVoeuxVus = new Set();
+  const signaturesRecentes = new Map();
+  let dernierEnvoiVoeuMs = 0;
+  let timerFeedbackVoeu = null;
+  let timerCycleVoeux = null;
+  let indexCycleVoeux = 0;
+
+  function afficherFeedbackVoeu(texte, estErreur = false) {
+    const el = $("voeu-feedback");
+    if (!el) return;
+    el.textContent = texte;
+    el.classList.toggle("est-erreur", estErreur);
+    el.hidden = false;
+    clearTimeout(timerFeedbackVoeu);
+    timerFeedbackVoeu = setTimeout(() => { el.hidden = true; }, 3200);
+  }
+
+  function formaterHeureVoeu(ts) {
+    try {
+      return new Date(ts).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return "";
+    }
+  }
+
+  function ajouterVoeuLive(voeuBrut) {
+    if (!voeuBrut || typeof voeuBrut !== "object") return false;
+    const res = C.preparerVoeu(voeuBrut.auteur, voeuBrut.texte, voeuBrut.id);
+    if (!res.valide) return false;
+
+    const voeu = res.voeu;
+    const maintenant = Date.now();
+
+    // Déduplication par identifiant
+    if (idsVoeuxVus.has(voeu.id)) return false;
+
+    // Déduplication anti-rebond (même auteur + même message en < 15 s)
+    const signature = `${voeu.auteur.toLowerCase()}::${voeu.texte.toLowerCase()}`;
+    for (const [sig, ts] of signaturesRecentes) {
+      if (maintenant - ts > 15000) signaturesRecentes.delete(sig);
+    }
+    if (signaturesRecentes.has(signature)) return false;
+
+    idsVoeuxVus.add(voeu.id);
+    if (idsVoeuxVus.size > 200) {
+      const premier = idsVoeuxVus.values().next().value;
+      idsVoeuxVus.delete(premier);
+    }
+    signaturesRecentes.set(signature, maintenant);
+
+    voeuxLive.push(voeu);
+    if (voeuxLive.length > MAX_VOEUX_MEMOIRE) voeuxLive.shift();
+
+    // Mise à jour DOM uniquement dans la fenêtre flottante (aucun reflow global)
+    const flux = $("live-flux");
+    if (flux) {
+      const vide = $("live-vide");
+      if (vide) vide.hidden = true;
+
+      const article = document.createElement("article");
+      article.className = "live-item";
+
+      const entete = document.createElement("div");
+      entete.className = "live-item-entete";
+      const nom = document.createElement("strong");
+      nom.className = "live-auteur";
+      nom.textContent = voeu.auteur;
+      const heure = document.createElement("span");
+      heure.className = "live-heure";
+      heure.textContent = formaterHeureVoeu(voeu.ts);
+      entete.append(nom, heure);
+
+      const message = document.createElement("p");
+      message.className = "live-texte";
+      message.textContent = voeu.texte;
+
+      article.append(entete, message);
+      flux.appendChild(article);
+
+      while (flux.querySelectorAll(".live-item").length > MAX_VOEUX_MEMOIRE) {
+        const ancien = flux.querySelector(".live-item");
+        if (ancien) ancien.remove();
+      }
+      flux.scrollTop = flux.scrollHeight;
+    }
+
+    // Rafraîchit immédiatement la vitrine de célébration si active
+    if (document.body.classList.contains("celebration-active")) {
+      afficherVoeuxCelebration();
+    }
+    return true;
+  }
+
+  function afficherVoeuxCelebration() {
+    const zone = $("voeux-celebration");
+    if (!zone) return;
+    zone.textContent = "";
+
+    if (!voeuxLive.length) {
+      const p = document.createElement("p");
+      p.className = "voeux-cel-vide";
+      p.textContent = "Envoyez vos vœux en direct dans la fenêtre LIVE DES VŒUX pour les afficher ici !";
+      zone.appendChild(p);
+      return;
+    }
+
+    const parLot = Math.min(3, voeuxLive.length);
+    for (let i = 0; i < parLot; i++) {
+      const voeu = voeuxLive[(indexCycleVoeux + i) % voeuxLive.length];
+      const carte = document.createElement("article");
+      carte.className = "carte-voeu-cel";
+      const auteur = document.createElement("strong");
+      auteur.textContent = voeu.auteur;
+      const texte = document.createElement("p");
+      texte.textContent = voeu.texte;
+      carte.append(auteur, texte);
+      zone.appendChild(carte);
+    }
+  }
+
+  function demarrerCycleVoeuxCelebration() {
+    afficherVoeuxCelebration();
+    clearInterval(timerCycleVoeux);
+    timerCycleVoeux = setInterval(() => {
+      if (voeuxLive.length > 3) {
+        indexCycleVoeux = (indexCycleVoeux + 1) % voeuxLive.length;
+        afficherVoeuxCelebration();
+      }
+    }, 4500);
+  }
+
+  function arreterCycleVoeuxCelebration() {
+    clearInterval(timerCycleVoeux);
+    timerCycleVoeux = null;
+    indexCycleVoeux = 0;
+  }
+
+  const btnToggleLive = $("btn-toggle-live");
+  if (btnToggleLive) {
+    btnToggleLive.addEventListener("click", () => {
+      const panneau = $("live-voeux");
+      const reduit = panneau.classList.toggle("est-reduit");
+      btnToggleLive.setAttribute("aria-expanded", String(!reduit));
+      btnToggleLive.textContent = reduit ? "+" : "–";
+    });
+  }
+
+  const formVoeu = $("form-voeu");
+  if (formVoeu) {
+    formVoeu.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const maintenant = Date.now();
+      const restant = Math.ceil((DELAI_ANTI_SPAM_MS - (maintenant - dernierEnvoiVoeuMs)) / 1000);
+      if (maintenant - dernierEnvoiVoeuMs < DELAI_ANTI_SPAM_MS) {
+        afficherFeedbackVoeu(`Patientez ${restant} s avant un autre vœu.`, true);
+        return;
+      }
+      const res = C.preparerVoeu($("voeu-auteur").value, $("voeu-texte").value);
+      if (!res.valide) {
+        afficherFeedbackVoeu(res.erreur, true);
+        return;
+      }
+      const voeu = res.voeu;
+      const ajoute = ajouterVoeuLive(voeu);
+      if (!ajoute) {
+        afficherFeedbackVoeu("Ce vœu vient déjà d'être envoyé.", true);
+        return;
+      }
+      dernierEnvoiVoeuMs = maintenant;
+      publier(`voeu:${JSON.stringify(voeu)}`);
+      $("voeu-texte").value = "";
+      afficherFeedbackVoeu("Vœu diffusé en direct ! ✨", false);
+    });
   }
 
   /* ============ 10. PRÉSENCE & ANNONCES TEMPS RÉEL (MQTT 3.1.1) ============ */
@@ -726,6 +914,11 @@
     if (texte) $("appareils-texte").textContent = texte;
   }
 
+  function majCompteurOeil(valeur) {
+    const el = $("nb-oeil");
+    if (el) el.textContent = String(valeur);
+  }
+
   function compterPresence() {
     const limite = Date.now() - 15000;
     for (const [id, heure] of vus) {
@@ -735,6 +928,7 @@
     const n = vus.size;
     if (n > picAppareils) picAppareils = n;
     $("appareils").textContent = n;
+    majCompteurOeil(n);
     $("appareils-texte").textContent = n > 1 ? "appareils connectés" : "appareil connecté";
     const picEl = $("pic-presence");
     if (picAppareils > 1) {
@@ -766,6 +960,13 @@
         compterPresence();
       } else if (charge.startsWith("msg:")) {
         afficherAnnonce(charge.slice(4));
+      } else if (charge.startsWith("voeu:")) {
+        try {
+          const data = JSON.parse(charge.slice(5));
+          ajouterVoeuLive(data);
+        } catch {
+          // Charge malformée ignorée
+        }
       } else if (/^[a-z0-9]{1,12}$/.test(charge)) {
         vus.set(charge, Date.now());
         compterPresence();
@@ -814,6 +1015,7 @@
     if (navigator.onLine === false) {
       majEtatConnexion("hors-ligne", "hors ligne");
       $("appareils").textContent = "1";
+      majCompteurOeil(1);
       return;
     }
     try {
@@ -833,6 +1035,7 @@
       clearInterval(pingTimer);
       vus.clear();
       $("appareils").textContent = "–";
+      majCompteurOeil("–");
       majEtatConnexion("connexion", "reconnexion en cours");
       planifierReconnexion();
     };
@@ -851,6 +1054,7 @@
     deconnecterMqtt(false);
     majEtatConnexion("hors-ligne", "hors ligne");
     $("appareils").textContent = "1";
+    majCompteurOeil(1);
   });
 
   /* ============ 11. PLEIN ÉCRAN & ANTI-VEILLE ============ */

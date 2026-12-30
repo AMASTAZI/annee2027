@@ -66,6 +66,32 @@
   }
 
   /**
+   * Valide et nettoie un vœu temps réel (aucune persistance).
+   */
+  function preparerVoeu(auteurRaw, texteRaw, idOptionnel) {
+    const auteur = nettoyerTexte(auteurRaw, 28).replace(/\s+/g, " ");
+    const texte = nettoyerTexte(texteRaw, 140).replace(/\s+/g, " ");
+    if (!auteur || auteur.length < 2) {
+      return { valide: false, erreur: "Veuillez saisir votre prénom ou nom (2 caractères min)." };
+    }
+    if (!texte || texte.length < 2) {
+      return { valide: false, erreur: "Veuillez écrire un petit message de vœux." };
+    }
+    const id = typeof idOptionnel === "string" && /^[a-z0-9_-]{4,24}$/i.test(idOptionnel)
+      ? idOptionnel
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    return {
+      valide: true,
+      voeu: {
+        id,
+        auteur,
+        texte,
+        ts: Date.now()
+      }
+    };
+  }
+
+  /**
    * Valide et normalise un nom de salon MQTT (uniquement caractères sûrs).
    */
   function nettoyerSalon(valeur, defaut = CONFIG_DEFAUT.salon) {
@@ -357,6 +383,7 @@
     THEMES_VALIDES,
     CONFIG_DEFAUT,
     nettoyerTexte,
+    preparerVoeu,
     nettoyerSalon,
     validerTheme,
     parserDateValide,
